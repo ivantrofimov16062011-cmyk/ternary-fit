@@ -53,6 +53,13 @@ the same model and task; our setting differs in cost and in not giving labels to
 standard in low-bit quantization, e.g.\ BRECQ \cite{brecq}. We apply the same idea to ternary weights on
 task inputs.
 
+\textbf{Training ternary weights without master weights.} DQT \cite{dqt}, ECO \cite{eco} and DUET
+\cite{duet} update low-bit weights directly instead of keeping full-precision master weights. DUET is the
+closest work to ours in starting point: in its fine-tuning experiments every method starts from the CAT-Q
+checkpoint of the corresponding Qwen3 model, and it compares STE, ECO, DQT and DUET. Our fit differs in two
+ways: it keeps full-precision latent weights during the fit, and the student sees no labels. We did not
+compare against DUET.
+
 \textbf{Adapting ternary models.} Fast supervised adaptation of ternary models has also been reported, for
 example the ternary-counter project \cite{ternarycounter}. We did not compare against it.
 
@@ -174,7 +181,7 @@ start at 1.7B was not measured.
 the result. The released code contains a later fix that was tested only on a tiny model.
 \item Run 1 has no log file: the rented server's disk was wiped. Its numbers were copied from the live
 log. Run 2 has the full log and the JSON written by the script.
-\item We did not compare with supervised fine-tuning of the ternary checkpoint or with Ternary Bonsai as
+\item We did not compare with DUET \cite{duet}, which also fine-tunes from CAT-Q checkpoints without master weights.\n\item We did not compare with supervised fine-tuning of the ternary checkpoint or with Ternary Bonsai as
 a starting point.
 \end{itemize}
 
@@ -189,7 +196,7 @@ than the fit itself. Whether this holds on harder tasks is open.
 (Claude, Anthropic) under the author's direction. The author chose the questions, ran the experiments on
 rented hardware, and checked the reported numbers against the logs.
 
-\begin{thebibliography}{9}
+\begin{thebibliography}{12}
 \bibitem{bitnet158} S.~Ma et al. The Era of 1-bit LLMs: All Large Language Models are in 1.58 Bits. arXiv:2402.17764, 2024.
 \bibitem{catq} S.~Wang, C.~Li, Y.~Kang, J.~Fan, A.~Yao. CAT-Q: Cost-efficient and Accurate Ternary Quantization for LLMs. ICML, 2026. Checkpoints: \url{https://huggingface.co/IntelLabsChina/CAT-Q}.
 \bibitem{bonsai} PrismML. Ternary Bonsai 1.7B. \url{https://huggingface.co/prism-ml/Ternary-Bonsai-1.7B-gguf}, 2026.
@@ -199,5 +206,8 @@ rented hardware, and checked the reported numbers against the logs.
 \bibitem{qwen3} Qwen Team. Qwen3 Technical Report. arXiv:2505.09388, 2025.
 \bibitem{sst2} R.~Socher et al. Recursive Deep Models for Semantic Compositionality Over a Sentiment Treebank. EMNLP, 2013.
 \bibitem{glue} A.~Wang et al. GLUE: A Multi-Task Benchmark and Analysis Platform for Natural Language Understanding. ICLR, 2019.
+\bibitem{dqt} K.~Zhao, T.~Tabaru, K.~Kobayashi, T.~Honda, M.~Yamazaki, Y.~Tsuruoka. Direct Quantized Training of Language Models with Stochastic Rounding. ACML, 2025.
+\bibitem{eco} M.~Nikdan, A.~Zandieh, D.~Alistarh, V.~Mirrokni. ECO: Quantized Training without Full-Precision Master Weights. ICML, 2026.
+\bibitem{duet} S.~Kim, S.~Yun. Discrete Weight Updates for Extreme Low-Bit Training without Master Weights. arXiv:2612.18371, 2026.
 \end{thebibliography}
 \end{document}
