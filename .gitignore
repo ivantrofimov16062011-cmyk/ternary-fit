@@ -1,0 +1,4 @@
+__pycache__/
+results/*.gguf
+results/*selftest*.json
+log_*.txt

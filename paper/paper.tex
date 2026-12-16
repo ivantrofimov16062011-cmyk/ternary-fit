@@ -1,0 +1,203 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+\title{Fitting a General Ternary Language Model to One Task\\in 22 Minutes Without Labels: A Small Measurement}
+\author{Ivan Trofimov\\Independent researcher}
+\date{December 2026}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We report one small, reproducible measurement. A publicly released general ternary checkpoint of
+Qwen3-1.7B (weights in $\{-1,0,+1\}$, about 1.71 bits per weight) is fitted to a single task by a layer-wise
+procedure that uses 1,163 unlabelled sentences and takes 22 minutes on one GPU. On SST-2 the fitted student
+reaches 93.46\% and 93.35\% in two runs against 94.15\% for a full-precision fine-tuned teacher, i.e.\ about
+99.2\% of the teacher's accuracy. The same procedure started from simple rounding of the teacher's weights
+reaches 90.71\% and 89.68\%. With 872 test sentences the sampling noise is about $\pm 3.4$ points, so the
+loss against the teacher is within noise and the gap between the two starting points is of the size of the
+noise. We do not claim a new method or a state-of-the-art result; we release code and logs.
+\end{abstract}
+
+\section{Introduction}
+Language models with ternary weights are small and fast at inference \cite{bitnet158}. Several groups now
+release general ternary conversions of existing models, for example CAT-Q \cite{catq} and Ternary Bonsai
+\cite{bonsai}. A practical question follows: given such a general ternary model, how cheaply can it be
+adapted to one task, and how much of a full-precision task model's quality does it keep?
+
+BitDistill \cite{bitdistill} answers this at high quality: with labels, a continued pre-training stage and
+distillation it keeps 99.8\% of full-precision accuracy on SST-2 for Qwen3-1.7B. We measure the opposite
+corner: almost no compute and no labels for the student. Our contribution is limited to this measurement:
+\begin{itemize}
+\item a layer-wise fit on about one thousand unlabelled task inputs, 22 minutes on one 48\,GB GPU;
+\item two runs on SST-2 with Qwen3-1.7B, comparing a general ternary checkpoint and plain rounding as
+starting points;
+\item code, a reader for the released checkpoint format, and logs.
+\end{itemize}
+
+\section{Related work}
+\textbf{Ternary language models.} BitNet b1.58 \cite{bitnet158} trains ternary models from scratch with
+full-precision latent weights and a straight-through estimator. CAT-Q \cite{catq} and Ternary Bonsai
+\cite{bonsai} convert existing models; we use the CAT-Q checkpoint as released and did not produce it.
+
+\textbf{Task-specific ternary models.} BitDistill \cite{bitdistill} fine-tunes a ternary student for a
+downstream task with labels and distillation from a full-precision teacher. It is the stronger result on
+the same model and task; our setting differs in cost and in not giving labels to the student.
+
+\textbf{Block-wise reconstruction.} Training each block to reproduce the full-precision block's output is
+standard in low-bit quantization, e.g.\ BRECQ \cite{brecq}. We apply the same idea to ternary weights on
+task inputs.
+
+\textbf{Adapting ternary models.} Fast supervised adaptation of ternary models has also been reported, for
+example the ternary-counter project \cite{ternarycounter}. We did not compare against it.
+
+\section{Method}
+\textbf{Teacher.} Qwen3-1.7B \cite{qwen3} is fine-tuned on 1,163 labelled SST-2 training sentences for
+3 epochs (111 steps of 32 examples). Each sentence is formatted as
+``Review: \ldots\ Sentiment (positive or negative):'' and the model is scored on the two label words.
+
+\textbf{Student.} The student has the teacher's architecture. Embeddings, normalisation layers and the
+output head are initialised from the teacher. Every linear layer inside the transformer blocks is
+replaced by a ternary layer. Its weight matrix $W$ is split row-wise into groups $g$ of $G=128$ weights,
+each with its own scale:
+\begin{equation}
+\widetilde{W}_g = s_g\,T_g,\qquad
+T_g=\operatorname{clip}\!\big(\operatorname{round}(W_g/s_g),\,-1,\,+1\big)\in\{-1,0,+1\}^{G},\qquad
+s_g=s_g^{0}\,e^{r_g}.
+\label{eq:w}
+\end{equation}
+Here $s_g^{0}$ is fixed at initialisation and $r_g$ (initially $0$) is learned. The input $x$ of every
+ternary layer is quantized to $b=8$ bits per token:
+\begin{equation}
+\widetilde{x}=\frac{1}{\alpha}\operatorname{clip}\!\big(\operatorname{round}(\alpha x),\,-2^{b-1},\,2^{b-1}-1\big),
+\qquad \alpha=\frac{2^{b-1}-1}{\max_j |x_j|}.
+\label{eq:x}
+\end{equation}
+The layer computes $y=\widetilde{W}\widetilde{x}$. Storing one ternary code per weight and one 16-bit
+scale per group costs
+\begin{equation}
+\log_2 3+\frac{16}{G}\approx 1.585+0.125=1.71\ \text{bits per weight}.
+\end{equation}
+We compare two starting points. (a) \emph{CAT-Q start}: $T_g$ and $s_g^{0}$ are read from the released
+GGUF file. (b) \emph{Rounded start}: $W$ is the teacher's weight and
+$s_g^{0}=\frac{1}{G}\sum_{j\in g}|W_j|$ (mean absolute value).
+
+\textbf{Gradients.} Rounding has zero gradient almost everywhere, so during the fit we keep
+full-precision latent weights $W$ and use the straight-through estimator: for a loss $\mathcal{L}$,
+\begin{equation}
+\frac{\partial\mathcal{L}}{\partial W}:=\frac{\partial\mathcal{L}}{\partial\widetilde{W}},\qquad
+\frac{\partial\mathcal{L}}{\partial r_g}=s_g\sum_{j\in g}\frac{\partial\mathcal{L}}{\partial\widetilde{W}_j}\,T_j .
+\end{equation}
+The second expression is the exact derivative of \eqref{eq:w} with $T_g$ held fixed. Only $T_g$ and
+$s_g$ are kept after the fit.
+
+\textbf{Layer-wise fit.} Let $h^{\mathrm{T}}_{i,k}$ and $h^{\mathrm{S}}_{i,k}$ be the outputs of block
+$i$ of the teacher and the student at token position $k$, and let $M$ be the set of non-padding positions
+without the first one. With $L=28$ blocks the loss is the mean relative squared error
+\begin{equation}
+\mathcal{L}_{\mathrm{fit}}=\frac{1}{L}\sum_{i=1}^{L}\ \frac{1}{|M|}\sum_{k\in M}
+\frac{\big\|h^{\mathrm{S}}_{i,k}-h^{\mathrm{T}}_{i,k}\big\|_2^{2}}{\big\|h^{\mathrm{T}}_{i,k}\big\|_2^{2}+\varepsilon},
+\qquad \varepsilon=10^{-6}.
+\label{eq:fit}
+\end{equation}
+The first position is excluded because its hidden state in Qwen models has a very large constant norm.
+The fit runs for $N=2{,}000$ steps of 32 sentences. For steps $n\le N/2$ block $i$ receives the teacher's
+input $h^{\mathrm{T}}_{i-1}$; for $n>N/2$ it receives the detached output of the preceding student block,
+so no gradient flows between blocks in either phase. We use AdamW without weight decay, gradient clipping
+at 1.0, and the learning rate
+\begin{equation}
+\eta_n=\eta_0\,\min\!\Big(1,\frac{n}{0.05N}\Big)\Big(0.1+0.45\big(1+\cos\tfrac{\pi n}{N}\big)\Big),\qquad \eta_0=10^{-4}.
+\end{equation}
+No labels are used: the inputs are the same 1,163 sentences without their labels.
+
+\section{Experiments}
+\textbf{Setup.} Evaluation uses the 872 sentences of the SST-2 validation set \cite{sst2,glue}. The two
+runs share one teacher and differ only in the order of fitting examples (seeds 1 and 2). Hardware: one
+NVIDIA A40 (48\,GB), about 1.5 hours and about \$1 per run; the fit itself takes 22.3 minutes per student
+and peaks at 41.3\,GB of GPU memory.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lcc}
+\toprule
+Model & Run 1 & Run 2 \\
+\midrule
+Base model, zero-shot & 69.50 & 69.50 \\
+CAT-Q checkpoint as released, zero-shot (8-bit activations) & 86.58 & 86.58 \\
+Teacher (full precision, fine-tuned with labels) & 94.15 & 94.15 \\
+\midrule
+CAT-Q start, before fit & 87.96 & 87.96 \\
+\textbf{CAT-Q start + layer-wise fit} & \textbf{93.46} & \textbf{93.35} \\
+Rounded start, before fit & 50.69 & 50.69 \\
+Rounded start + layer-wise fit & 90.71 & 89.68 \\
+\bottomrule
+\end{tabular}
+\caption{SST-2 validation accuracy (\%), 872 sentences. Sampling noise is about $\pm 3.4$ points.}
+\end{table}
+
+\textbf{Results.} The CAT-Q start with the fit loses 0.7 and 0.8 points against the teacher (99.3\% and
+99.2\% of its accuracy) and agrees with the teacher's answers on 95.9\% and 96.0\% of sentences. The
+rounded start loses 3.4 and 4.5 points and agrees on 93.3\% and 91.6\%.
+
+\textbf{Noise.} For accuracy $p$ measured on $n$ sentences the standard error is at most
+$\sqrt{0.25/n}$, so an approximate 95\% interval is
+\begin{equation}
+\pm\,2\sqrt{\frac{0.25}{n}}=\pm\,2\sqrt{\frac{0.25}{872}}\approx\pm 3.4\ \text{points}.
+\end{equation}
+The loss against the teacher is inside this interval. The gap between the two starting points (2.8 and
+3.7 points) is about the size of the interval in each run; it has the same sign in both runs. The
+interval treats the two accuracies as independent; both students are scored on the same sentences, so a
+paired test would be sharper, but we did not store per-sentence predictions.
+
+\textbf{Layer error.} After the fit the mean of the per-block term in \eqref{eq:fit} on test sentences
+is 0.033 (CAT-Q start) and 0.030 (rounded start) when each block is fed the teacher's input, but 0.106--0.107
+and 0.141--0.142 when blocks are fed their own predecessors' outputs. The rounded start thus has the lower
+error per block in isolation and the higher error when errors accumulate through the network, which matches
+its lower accuracy.
+
+\section{Limitations}
+\begin{itemize}
+\item One task, and an easy one. In earlier experiments of ours on a generation task (contract question
+answering, a 0.5B model, rounded start) the same fit lost about 7 points. Generation with the CAT-Q
+start at 1.7B was not measured.
+\item Two runs share one teacher and one model. Variation across teachers, models and tasks is unknown.
+\item The result depends on the released CAT-Q checkpoint, whose production cost is not included in our
+22 minutes.
+\item The pipeline is not label-free end to end: the teacher needs labels.
+\item The fit keeps full-precision latent weights and needs 41\,GB of GPU memory.
+\item A planned joint distillation phase after the fit ran out of memory in both runs and is not part of
+the result. The released code contains a later fix that was tested only on a tiny model.
+\item Run 1 has no log file: the rented server's disk was wiped. Its numbers were copied from the live
+log. Run 2 has the full log and the JSON written by the script.
+\item We did not compare with supervised fine-tuning of the ternary checkpoint or with Ternary Bonsai as
+a starting point.
+\end{itemize}
+
+\section{Conclusion}
+On one easy task, a general ternary checkpoint plus a 22-minute label-free layer-wise fit stays within
+noise of a full-precision fine-tuned teacher, and a good ternary starting point appears to matter more
+than the fit itself. Whether this holds on harder tasks is open.
+
+\paragraph{Code and data.} Code, logs and this report: \url{https://github.com/ivantrofimov16062011-cmyk/ternary-fit}.
+
+\paragraph{Use of AI tools.} The code and the text of this report were written with an AI assistant
+(Claude, Anthropic) under the author's direction. The author chose the questions, ran the experiments on
+rented hardware, and checked the reported numbers against the logs.
+
+\begin{thebibliography}{9}
+\bibitem{bitnet158} S.~Ma et al. The Era of 1-bit LLMs: All Large Language Models are in 1.58 Bits. arXiv:2402.17764, 2024.
+\bibitem{catq} S.~Wang, C.~Li, Y.~Kang, J.~Fan, A.~Yao. CAT-Q: Cost-efficient and Accurate Ternary Quantization for LLMs. ICML, 2026. Checkpoints: \url{https://huggingface.co/IntelLabsChina/CAT-Q}.
+\bibitem{bonsai} PrismML. Ternary Bonsai 1.7B. \url{https://huggingface.co/prism-ml/Ternary-Bonsai-1.7B-gguf}, 2026.
+\bibitem{bitdistill} X.~Wu, S.~Huang, W.~Wang, T.~Song, L.~Dong, Y.~Xia, F.~Wei. BitNet Distillation. arXiv:2510.13998, 2025.
+\bibitem{brecq} Y.~Li et al. BRECQ: Pushing the Limit of Post-Training Quantization by Block Reconstruction. ICLR, 2021.
+\bibitem{ternarycounter} ternary-counter: fine-tuning ternary LLMs without master weights. \url{https://github.com/pdstn12/ternary-counter}, 2026.
+\bibitem{qwen3} Qwen Team. Qwen3 Technical Report. arXiv:2505.09388, 2025.
+\bibitem{sst2} R.~Socher et al. Recursive Deep Models for Semantic Compositionality Over a Sentiment Treebank. EMNLP, 2013.
+\bibitem{glue} A.~Wang et al. GLUE: A Multi-Task Benchmark and Analysis Platform for Natural Language Understanding. ICLR, 2019.
+\end{thebibliography}
+\end{document}
