@@ -1,0 +1,84 @@
+Опыт X: наш способ против CAT-Q (Qwen/Qwen3-1.7B), SST-2, 1163 входа. Устройство: cuda.
+
+1. Исходная модель и данные
+Loading weights:   0%|          | 0/311 [00:00<?, ?it/s]Loading weights: 100%|██████████| 311/311 [00:00<00:00, 9720.61it/s]
+  модель взята с диска, интернет не нужен
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+  данные: Hugging Face nyu-mll/glue / sst2 (как в статье)
+  исходная модель без дообучения (zero-shot): 69.50%
+
+2. CAT-Q как есть (без подгонки, без примеров)
+  скачиваю IntelLabsChina/CAT-Q/qwen3-1.7b/Qwen3-1.7B-catq-q2_0.gguf (около 1 ГБ, один раз)...
+  GGUF v3, архитектура qwen3, тензоров 310
+  сходство весов CAT-Q с исходными (cos): среднее 0.842, худшая таблица 0.750
+  CAT-Q zero-shot: входы 16 бит 87.39%, входы 8 бит 86.58%  (исходная модель 69.50%)
+
+3. Учитель: исходная модель, дообученная на 1163 примерах
+  обычное дообучение: 111 шагов по 32 примеров (3 проходов по 1163 примерам), учим 1409.4 млн весов
+    шаг   111 из 111  CE 0.225  (45 с, осталось около 0 мин)
+    пик памяти видеокарты за это обучение: 33.6 ГБ
+  учитель: 94.15%  (шум около ±3 пунктов)
+
+4. Вариант «cat»: веса CAT-Q + подгонка
+  сходство весов CAT-Q с весами учителя (cos): среднее 0.842
+  до подгонки: 87.96%, совпадает с учителем 87.4%  (вес стоит 1.71 бита)
+  в подгонке учится 1420.4 млн весов
+  послойная подгонка: 2000 шагов по 32 примеров, 28 слоёв учатся отдельно, разметка не используется
+    шаг   500 из 2000  средняя ошибка слоя 0.0469  худший слой 0.0534 (№0)  (334 с)
+    шаг  1000 из 2000  средняя ошибка слоя 0.0197  худший слой 0.0797 (№0)  (668 с)
+    с шага 1001 каждый слой получает на вход выход предыдущего слоя ученика, а не учителя
+    шаг  1500 из 2000  средняя ошибка слоя 0.0708  худший слой 0.0732 (№8)  (1002 с)
+    шаг  2000 из 2000  средняя ошибка слоя 0.0554  худший слой 0.0728 (№8)  (1335 с)
+  ошибка слоя до подгонки 0.0921 (худший 0.2358), после 0.0547; заняло 22.3 мин
+  после подгонки: 93.35% (до учителя -0.8), совпадает с учителем 96.0%; ошибка слоёв: вход от учителя 0.033, свой 0.107
+  память видеокарты: пик 41.3 ГБ
+
+5. Вариант «ours»: округление весов учителя + подгонка
+  до подгонки: 50.69%, совпадает с учителем 50.3%  (вес стоит 1.71 бита)
+  в подгонке учится 1420.4 млн весов
+  послойная подгонка: 2000 шагов по 32 примеров, 28 слоёв учатся отдельно, разметка не используется
+    шаг   500 из 2000  средняя ошибка слоя 0.0326  худший слой 0.0439 (№0)  (334 с)
+    шаг  1000 из 2000  средняя ошибка слоя 0.0142  худший слой 0.0715 (№0)  (668 с)
+    с шага 1001 каждый слой получает на вход выход предыдущего слоя ученика, а не учителя
+    шаг  1500 из 2000  средняя ошибка слоя 0.0749  худший слой 0.0713 (№16)  (1002 с)
+    шаг  2000 из 2000  средняя ошибка слоя 0.0475  худший слой 0.0622 (№16)  (1336 с)
+  ошибка слоя до подгонки 0.1538 (худший 0.6622), после 0.0454; заняло 22.3 мин
+  после подгонки: 89.68% (до учителя -4.5), совпадает с учителем 91.6%; ошибка слоёв: вход от учителя 0.030, свой 0.142
+  память видеокарты: пик 41.3 ГБ
+
+6. Вариант «cat»: общая фаза на 16384 неразмеченных фразах
+  общая фаза: 2000 шагов по 32 входов, входов 16384 (проходов 3.9), разметка не используется
+Traceback (most recent call last):
+  File "/workspace/bitdistill_server/35_x.py", line 485, in <module>
+    main()
+  File "/workspace/bitdistill_server/35_x.py", line 455, in main
+    e["joint"] = t33.joint(student, teacher, big, tok, device, jsteps, cli.joint_lr, args.batch, cli.fit_seed,
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/bitdistill_server/33_t.py", line 66, in joint
+    os_ = student(input_ids=ids, attention_mask=mask.long(), output_hidden_states=True)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/torch/nn/modules/module.py", line 1773, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/torch/nn/modules/module.py", line 1784, in _call_impl
+    return forward_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/transformers/utils/deprecation.py", line 178, in wrapped_func
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/transformers/utils/generic.py", line 1081, in wrapper
+    output = func(self, *args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/transformers/models/qwen3/modeling_qwen3.py", line 484, in forward
+    logits = self.lm_head(hidden_states)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/torch/nn/modules/module.py", line 1773, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/torch/nn/modules/module.py", line 1784, in _call_impl
+    return forward_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/torch/nn/modules/linear.py", line 125, in forward
+    return F.linear(input, self.weight, self.bias)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 614.00 MiB. GPU 0 has a total capacity of 44.42 GiB of which 303.81 MiB is free. Including non-PyTorch memory, this process has 44.12 GiB memory in use. Of the allocated memory 43.12 GiB is allocated by PyTorch, and 686.65 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://pytorch.org/docs/stable/notes/cuda.html#environment-variables)
