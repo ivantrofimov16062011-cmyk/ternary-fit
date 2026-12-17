@@ -19,9 +19,10 @@ Qwen3-1.7B (weights in $\{-1,0,+1\}$, about 1.71 bits per weight) is fitted to a
 procedure that uses 1,163 unlabelled sentences and takes 22 minutes on one GPU. On SST-2 the fitted student
 reaches 93.46\% and 93.35\% in two runs against 94.15\% for a full-precision fine-tuned teacher, i.e.\ about
 99.2\% of the teacher's accuracy. The same procedure started from simple rounding of the teacher's weights
-reaches 90.71\% and 89.68\%. With 872 test sentences the sampling noise is about $\pm 3.4$ points, so the
-loss against the teacher is within noise and the gap between the two starting points is of the size of the
-noise. We do not claim a new method or a state-of-the-art result; we release code and logs.
+reaches 90.71\% and 89.68\%. With 872 test sentences the 95\% sampling interval at this accuracy is about
+$\pm 1.7$ points. An exact paired test on the sentences where student and teacher disagree finds no
+significant loss for the CAT-Q start ($p=0.41$ and $0.31$) and a significant loss for the rounded start
+($p<10^{-3}$ in both runs). We do not claim a new method or a state-of-the-art result; we release code and logs.
 \end{abstract}
 
 \section{Introduction}
@@ -144,22 +145,48 @@ Rounded start, before fit & 50.69 & 50.69 \\
 Rounded start + layer-wise fit & 90.71 & 89.68 \\
 \bottomrule
 \end{tabular}
-\caption{SST-2 validation accuracy (\%), 872 sentences. Sampling noise is about $\pm 3.4$ points.}
+\caption{SST-2 validation accuracy (\%), 872 sentences. The 95\% sampling interval is about $\pm 1.7$ points.}
 \end{table}
 
 \textbf{Results.} The CAT-Q start with the fit loses 0.7 and 0.8 points against the teacher (99.3\% and
 99.2\% of its accuracy) and agrees with the teacher's answers on 95.9\% and 96.0\% of sentences. The
 rounded start loses 3.4 and 4.5 points and agrees on 93.3\% and 91.6\%.
 
-\textbf{Noise.} For accuracy $p$ measured on $n$ sentences the standard error is at most
-$\sqrt{0.25/n}$, so an approximate 95\% interval is
+\textbf{Noise.} For accuracy $p$ measured on $n$ sentences an approximate 95\% interval is
 \begin{equation}
-\pm\,2\sqrt{\frac{0.25}{n}}=\pm\,2\sqrt{\frac{0.25}{872}}\approx\pm 3.4\ \text{points}.
+\pm\,2\sqrt{\frac{p(1-p)}{n}}=\pm\,2\sqrt{\frac{0.93\cdot 0.07}{872}}\approx\pm 1.7\ \text{points}.
 \end{equation}
-The loss against the teacher is inside this interval. The gap between the two starting points (2.8 and
-3.7 points) is about the size of the interval in each run; it has the same sign in both runs. The
-interval treats the two accuracies as independent; both students are scored on the same sentences, so a
-paired test would be sharper, but we did not store per-sentence predictions.
+An earlier version of this report used the worst case $p=0.5$, which gives $\pm 3.4$ points and is too
+wide at this accuracy. For the gap between the two starting points (2.8 and 3.7 points) the corresponding
+interval for a difference of two independent accuracies is about $\pm 2.6$ points; the gap is just above it
+in run~1, clearly above it in run~2, and has the same sign in both runs.
+
+\textbf{Paired test against the teacher.} Teacher and student answer the same sentences, so a paired
+test is sharper than two separate intervals. SST-2 has two classes, so on every sentence where the two
+models disagree exactly one of them is right; the counts in Table~\ref{tab:paired} therefore follow exactly from the two
+accuracies and the agreement rate. With $b$ sentences that only the teacher gets right and $c$ that only
+the student gets right, the exact McNemar test compares $\min(b,c)$ with a binomial distribution with
+$b+c$ trials and probability $1/2$.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lcccc}
+\toprule
+Student & disagree & only teacher right ($b$) & only student right ($c$) & two-sided $p$ \\
+\midrule
+CAT-Q start + fit, run 1 & 36 & 21 & 15 & 0.41 \\
+CAT-Q start + fit, run 2 & 35 & 21 & 14 & 0.31 \\
+Rounded start + fit, run 1 & 58 & 44 & 14 & $1\cdot10^{-4}$ \\
+Rounded start + fit, run 2 & 73 & 56 & 17 & $5\cdot10^{-6}$ \\
+\bottomrule
+\end{tabular}
+\caption{Exact paired test against the teacher (821 of 872 correct) on SST-2.}\label{tab:paired}
+\end{table}
+
+The CAT-Q start shows no significant loss against the teacher; the rounded start does. The two students
+were not compared with each other in a paired way: that would need per-sentence predictions of both,
+which we did not store.
 
 \textbf{Layer error.} After the fit the mean of the per-block term in \eqref{eq:fit} on test sentences
 is 0.033 (CAT-Q start) and 0.030 (rounded start) when each block is fed the teacher's input, but 0.106--0.107
@@ -184,6 +211,10 @@ log. Run 2 has the full log and the JSON written by the script.
 \item We did not compare with DUET \cite{duet}, which also fine-tunes from CAT-Q checkpoints without master weights.
 \item We did not compare with supervised fine-tuning of the ternary checkpoint or with Ternary Bonsai as
 a starting point.
+\item Two baselines at the same 22-minute budget are missing: plain end-to-end distillation from the same
+teacher into the CAT-Q start on the same 1,163 sentences, and a standard post-training quantizer at a
+similar bit budget started from the teacher. Without them we cannot say how much of the result is due to
+layer-wise fitting rather than to the teacher signal itself.
 \end{itemize}
 
 \section{Conclusion}
@@ -192,6 +223,9 @@ noise of a full-precision fine-tuned teacher, and a good ternary starting point 
 than the fit itself. Whether this holds on harder tasks is open.
 
 \paragraph{Code and data.} Code, logs and this report: \url{https://github.com/ivantrofimov16062011-cmyk/ternary-fit}.
+
+\paragraph{Acknowledgement.} We thank a reader on the Hugging Face forum (bennylabs) for pointing out
+the tighter noise estimate, the paired test and the missing baselines.
 
 \paragraph{Use of AI tools.} The code and the text of this report were written with an AI assistant
 (Claude, Anthropic) under the author's direction. The author chose the questions, ran the experiments on

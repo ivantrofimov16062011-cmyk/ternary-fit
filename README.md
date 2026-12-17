@@ -2,7 +2,8 @@
 
 A general ternary checkpoint of Qwen3-1.7B (CAT-Q) plus a 22-minute layer-wise fit on 1,163 unlabelled
 sentences keeps about 99.2% of a fine-tuned full-precision teacher's accuracy on SST-2 (93.46 / 93.35 vs
-94.15, two runs; sampling noise about ±3.4 points). This is a measurement, not a new method.
+94.15, two runs; 95% sampling interval about ±1.7 points, and an exact paired test finds no significant
+loss, p = 0.41 and 0.31). This is a measurement, not a new method.
 
 **Report (5 pages): [paper/paper.pdf](paper/paper.pdf)** — method, results table, limitations, references.
 
